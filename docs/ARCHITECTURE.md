@@ -171,3 +171,71 @@ polling·WebSocket 두 전송 모두에서 Origin 헤더를 검사한다.
 한 소켓이 `join`으로 다른 방으로 갈아탈 때, 이전 Socket.IO 룸에서 명시적으로 `socket.leave()`
 한다(`server/socket.ts`). 이전에는 이 처리가 없어 소켓이 여러 방의 브로드캐스트를 계속 받는
 누수가 있었다.
+
+## 업데이트 — v0.7 남용 방지
+
+v0.6까지는 스크립트를 돌리는 컴퓨터 한 대로 **서비스 전체의 파티 만들기를 막을 수 있었다**. 시간 없는
+(= 영원히 안 사라지는) 파티로 방 500개 한도를 몇 초 만에 채우는 방식이다. 소켓·신원은 다시 접속하면
+새로 생기므로 소켓당 제한만으로는 막을 수 없어서, 이제 제한을 **접속 IP** 기준으로 센다.
+
+### 시간 필수 + 7일 상한 (`domain/party.ts`)
+
+- `party:create`는 `scheduledAt`이 없거나 `null`이면 `INVALID_TIME`으로 거절한다(폼 검사는 스크립트가 우회한다).
+- `party:settings`로 시간을 비우는 것(`scheduledAt: null`)도 거절한다. 시간은 지금부터 7일 이내만 받는다.
+- 그래서 모든 파티는 늦어도 7일 뒤 사라진다. `PartySettings.scheduledAt`의 타입도 `number`(null 없음)로 바꿨다.
+
+### 접속 IP 키 (`server/client-ip.ts`)
+
+- Render 앞단의 Cloudflare가 실제 접속 IP를 `CF-Connecting-IP`에 넣는다. 브라우저가 이 헤더를 직접 보내면
+  Cloudflare가 403으로 막는 것을 확인했다(2026-12-07). `CLIENT_IP_HEADER=cf-connecting-ip`로 지정했을 때만
+  이 헤더를 믿고, 지정이 없으면 소켓 주소를 쓴다(프록시 없는 곳에서 헤더로 IP를 속이지 못하게).
+- IPv6는 /64 단위로 묶는다(회선 하나가 /64를 통째로 받아 주소를 바꿔 가며 쓸 수 있으므로). IPv4-mapped 주소는 IPv4로 본다.
+
+### IP 단위 제한 (`server/socket.ts`)
+
+| 제한 | 기본값 | 넘으면 | 환경변수 |
+|------|------|------|------|
+| 동시 소켓 | 20개 | 접속 거절 `TOO_MANY_CONNECTIONS` | `MAX_CONNECTIONS_PER_IP` |
+| 요청 예산(그 IP의 모든 소켓 합산) | 120회/10초 | `RATE_LIMITED` | — |
+| 새 신원 발급(토큰 없는 접속) | 20회/10분 | 접속 거절 `RATE_LIMITED` | — |
+| 살아 있는 파티(여러 방 합산) | 10개 | `PARTY_LIMIT` | `MAX_PARTIES_PER_IP` |
+
+- 기존의 소켓당 20회/10초 제한도 그대로 함께 건다.
+- 연결 수는 `connection` 뒤에 세고 `disconnect`에서 뺀다. 미들웨어를 통과했지만 연결 전에 끊긴 소켓에는
+  `disconnect`가 오지 않기 때문이다.
+- 접속 자체는 요청 예산에서 빼지 않는다. 재배포 뒤 모든 브라우저가 한꺼번에 다시 접속해도 같은 IP를 쓰는
+  사람들이 막히지 않게 하기 위해서다(접속을 반복해도 이벤트 예산은 IP 단위라 초기화되지 않는다).
+- 접속 거절 사유는 `connect_error`의 `err.message`로 브라우저에 전달되고, 클라이언트가 안내 문구로 바꿔 보여 준다.
+  거절된 접속은 자동 재접속이 꺼지므로, 클라이언트가 15~30초 뒤 직접 다시 시도한다.
+- 연결만 열고 방 입장(namespace connect)을 하지 않는 반쯤 열린 연결은 IP별 연결 수에 잡히지 않는다.
+  `connectTimeout`을 10초로 줄여 오래 붙잡고 있지 못하게 했다.
+- `RateLimiter`는 윈도마다 한 번 끝난 키를 정리한다(IP 키는 연결 종료로 지울 수 없으므로).
+
+### 방 수 한도: 막지 말고 비운다 (`server/rooms.ts`)
+
+- 새 방이 필요한데 500개 한도에 닿으면, **접속자가 없는 방 중 가장 오래 조용한 방**을 비우고 자리를 만든다.
+  `rooms` Map의 순서가 '최근 활동 순'이다(참가·나가기·설정·생성 때 맨 뒤로, 만료 정리는 활동으로 치지 않음).
+  모든 방에 접속자가 있을 때만 `SERVER_BUSY`로 거절한다. 접속자 여부는 Socket.IO 룸의 실제 소켓 수로 판단한다.
+- 파티를 만들기 전에 모든 방의 만료 파티를 먼저 정리하고, 입력 검증이 모두 끝난 뒤에만 다른 방을 비운다.
+- 파티 목록은 `store()` 한 곳에서만 바꾼다. 사라진 파티의 '만든 사람 IP' 기록도 여기서 함께 지워
+  IP별 파티 수가 실제와 어긋나지 않는다.
+- 오류 코드를 나눴다: 방당 30개는 `ROOM_FULL`, 서버 한도는 `SERVER_BUSY`(예전엔 둘 다 `PARTY_FULL`이라
+  "파티가 가득 찼어요(최대 5명)"가 잘못 떴다).
+
+### 보안 헤더 (`server/http.ts`)
+
+- **CSP**: `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self';
+  connect-src 'self' <ALLOWED_ORIGINS의 ws/wss 주소>; object-src 'none'; base-uri 'none'; form-action 'self';
+  frame-ancestors 'none'`. 페이지에 인라인 스크립트·스타일이 없어 `unsafe-inline` 없이 동작한다(파비콘만 `data:` SVG).
+  예전 Safari는 `connect-src 'self'`를 ws/wss에 적용하지 않아 허용 출처의 `wss://` 주소를 함께 적는다.
+- **HSTS**(`max-age=31536000; includeSubDomains`): 프록시가 HTTPS로 받은 요청(`X-Forwarded-Proto: https`)에만 붙인다.
+- **Permissions-Policy**: 카메라·마이크·위치 끔.
+
+### 남은 한계
+
+- IP를 많이 가진 공격자는 여전히 방을 많이 만들 수 있다. 방을 만들기만 하고 떠나면 그 방들이 먼저 밀려나
+  서비스가 멈추지 않는다. 하지만 IP 25개 이상(IP당 연결 20개)으로 방 500개마다 연결을 붙잡아 두면 모든 방이
+  '보는 중'이 되어 `SERVER_BUSY`가 날 수 있고, 그 과정에서 아무도 안 보던 실제 방이 먼저 비워진다.
+  예전(컴퓨터 한 대, 몇 초)보다 문턱은 훨씬 높아졌지만, 완전히 막으려면 앞단(Cloudflare) 차원의 방어가 필요하다.
+- PC방·모바일 통신사(CGNAT)처럼 여러 사람이 한 IP를 쓰면 한도를 함께 쓴다. 기본값은 이 앱 규모에 맞게
+  넉넉히 잡았고, 부족하면 환경변수로 늘린다.

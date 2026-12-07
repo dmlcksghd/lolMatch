@@ -19,3 +19,7 @@ services:
       # 재배포 뒤에도 브라우저 세션 서명을 유지하도록 Render가 한 번 생성한 값을 보관한다.
       - key: SESSION_SECRET
         generateValue: true
+      # Render 앞단 Cloudflare가 실제 접속 IP를 이 헤더에 넣는다(브라우저가 직접 보내면 403).
+      # IP별 연결·요청·파티 수 제한이 이 값을 기준으로 센다 — 없으면 모두 프록시 IP 하나로 묶인다.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip

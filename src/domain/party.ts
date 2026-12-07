@@ -6,8 +6,10 @@ import { isTier, type Tier } from "./tiers";
 /** 파티 정원(총 인원 = 서로 다른 사람 수). 한 사람이 여러 라인 선택 가능. */
 export const MAX_PARTY = 5;
 export const NICKNAME_MAX = 16;
-/** 예정 시각 상한(약 1년) — 6자리 연도 같은 비정상 입력 차단. */
-const MAX_FUTURE_MS = 366 * 24 * 60 * 60 * 1000;
+/** 예정 시각은 지금부터 이 기간 안이어야 한다. 모든 파티가 늦어도 7일 뒤엔 사라지게 해,
+ *  시간 없는 파티나 먼 미래 파티가 방·서버 자리를 계속 차지하지 못하게 한다. */
+export const MAX_SCHEDULE_DAYS = 7;
+const MAX_FUTURE_MS = MAX_SCHEDULE_DAYS * 24 * 60 * 60 * 1000;
 
 const UNSAFE_CHARS = new RegExp(
   "[" + "\\u0000-\\u001F" + "\\u007F" + "\\u200B-\\u200F" + "\\u202A-\\u202E" + "\\u2066-\\u2069" + "]",
@@ -17,7 +19,8 @@ const UNSAFE_CHARS = new RegExp(
 export interface PartySettings {
   tier: Tier;
   queue: Queue;
-  scheduledAt: number | null;
+  /** 예정 시각(ms). 필수 — 이 시각이 지나면 파티가 목록에서 사라진다. */
+  scheduledAt: number;
 }
 
 export interface Member {
@@ -50,7 +53,7 @@ export interface JoinInput {
   now: number;
 }
 
-export const DEFAULT_SETTINGS: PartySettings = { tier: "ANY", queue: "SOLO", scheduledAt: null };
+export const DEFAULT_SETTINGS: Omit<PartySettings, "scheduledAt"> = { tier: "ANY", queue: "SOLO" };
 
 /** 칼바람(ARAM)은 라인이 없어 포지션을 쓰지 않는다. */
 export function usesPositions(queue: Queue): boolean {
@@ -65,8 +68,10 @@ function normalizeNickname(raw: string): string {
   return cleaned;
 }
 
-function normalizeScheduledAt(value: unknown, now: number): number | null {
-  if (value === undefined || value === null) return null;
+function normalizeScheduledAt(value: unknown, now: number): number {
+  if (value === undefined || value === null) {
+    throw new DomainError("INVALID_TIME", "시간을 정하세요.");
+  }
   if (typeof value !== "number" || !Number.isFinite(value)) {
     throw new DomainError("INVALID_TIME", "시간 형식이 올바르지 않습니다.");
   }
@@ -74,7 +79,7 @@ function normalizeScheduledAt(value: unknown, now: number): number | null {
     throw new DomainError("INVALID_TIME", "미래 시각을 선택하세요.");
   }
   if (value > now + MAX_FUTURE_MS) {
-    throw new DomainError("INVALID_TIME", "너무 먼 시각입니다.");
+    throw new DomainError("INVALID_TIME", `${MAX_SCHEDULE_DAYS}일 이내로 정하세요.`);
   }
   return value;
 }
@@ -108,7 +113,10 @@ function resolveSettings(patch: SettingsPatch, base: PartySettings, now: number)
 }
 
 export function createParty(id: string, patch: SettingsPatch, now: number, ownerId: string): Party {
-  return { id, settings: resolveSettings(patch, DEFAULT_SETTINGS, now), members: [], createdAt: now, ownerId };
+  // 시간은 만들 때 반드시 받는다(폼만 막으면 스크립트로 우회된다). 이후 수정에서도 null로 비울 수 없다.
+  const scheduledAt = normalizeScheduledAt(patch.scheduledAt, now);
+  const settings = resolveSettings(patch, { ...DEFAULT_SETTINGS, scheduledAt }, now);
+  return { id, settings, members: [], createdAt: now, ownerId };
 }
 
 /** 남은 멤버 중 가장 먼저 들어온 사람(= members[0], 가입 순서 유지)에게 방장을 넘긴다. */
@@ -162,5 +170,5 @@ export function isEmpty(party: Party): boolean {
 }
 
 export function isExpired(party: Party, now: number): boolean {
-  return party.settings.scheduledAt !== null && now >= party.settings.scheduledAt;
+  return now >= party.settings.scheduledAt;
 }

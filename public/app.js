@@ -3,7 +3,7 @@
   "use strict";
 
   const MAX = 5;
-  const YEAR_MS = 365 * 24 * 60 * 60 * 1000; // 예정 시간 상한(약 1년)
+  const MAX_AHEAD_MS = 7 * 24 * 60 * 60 * 1000; // 예정 시간 상한(7일) — 서버와 같은 값
   const LANES = [
     { key: "TOP", label: "탑" },
     { key: "JGL", label: "정글" },
@@ -61,14 +61,14 @@
   function setTimeBounds(input) {
     const base = Date.now();
     input.min = toLocalInput(base);
-    input.max = toLocalInput(base + YEAR_MS);
+    input.max = toLocalInput(base + MAX_AHEAD_MS);
   }
   // 비면 null, 위반이면 false, 유효하면 ms
   function readTimeFrom(input) {
     const raw = input.value;
     if (!raw) return null;
     if (typeof input.checkValidity === "function" && !input.checkValidity()) {
-      toast("시간이 올바르지 않아요 (지금~1년 이내)");
+      toast("시간이 올바르지 않아요 (지금~7일 이내)");
       return false;
     }
     const at = fromLocalInput(raw);
@@ -80,8 +80,8 @@
       toast("미래 시각을 선택하세요");
       return false;
     }
-    if (at > Date.now() + YEAR_MS) {
-      toast("너무 먼 시간이에요 (1년 이내로)");
+    if (at > Date.now() + MAX_AHEAD_MS) {
+      toast("너무 먼 시간이에요 (7일 이내로)");
       return false;
     }
     return at;
@@ -227,10 +227,24 @@
     conn.textContent = "연결 끊김";
     conn.dataset.on = "0";
   });
-  socket.on("connect_error", () => {
+  // 서버가 접속을 거절하면 사유가 err.message로 온다(이때는 자동 재접속하지 않음).
+  const CONNECT_REFUSED = {
+    TOO_MANY_CONNECTIONS: "같은 인터넷에서 연결이 너무 많아요. 다른 탭을 닫고 새로고침하세요",
+    RATE_LIMITED: "접속 시도가 너무 잦아요. 잠시 후 새로고침하세요",
+  };
+  let retryTimer = null;
+  socket.on("connect_error", (err) => {
     conn.textContent = "연결 실패";
     conn.dataset.on = "0";
-    toast("실시간 서버에 연결하지 못했어요. 잠시 후 다시 시도하세요");
+    const refused = CONNECT_REFUSED[err && err.message];
+    toast(refused || "실시간 서버에 연결하지 못했어요. 잠시 후 다시 시도하세요");
+    // 거절은 자동 재접속이 꺼지므로 잠시 뒤 직접 다시 시도한다(같은 IP의 다른 연결이 끊기면 풀린다).
+    if (refused && !retryTimer) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        socket.connect();
+      }, 15000 + Math.random() * 15000);
+    }
   });
   socket.on("session:token", (payload) => saveSessionToken(payload && payload.token));
   socket.on("room:state", (dto) => {
@@ -253,6 +267,9 @@
   function errText(e) {
     const map = {
       PARTY_FULL: "파티가 가득 찼어요 (최대 5명)",
+      ROOM_FULL: "이 방은 파티가 꽉 찼어요 (최대 30개)",
+      PARTY_LIMIT: "동시에 열어 둘 수 있는 파티 수를 넘었어요. 끝난 파티를 나간 뒤 다시 만드세요",
+      SERVER_BUSY: "지금은 열린 방이 너무 많아요. 잠시 후 다시 시도하세요",
       PARTY_NOT_FOUND: "파티를 찾을 수 없어요",
       INVALID_NICKNAME: "닉네임은 1~16자여야 해요",
       INVALID_POSITION: "라인을 하나 이상 선택하세요",

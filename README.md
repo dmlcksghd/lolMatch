@@ -56,7 +56,7 @@
 3. **파티 만들기** — `+ 새 파티`에서 고릅니다.
    - 큐: 일반게임 · 칼바람 · 솔로랭크 · 자유랭크 · 5인 자유랭 · 기타
    - 티어: 아이언 ~ 챌린저, 상관없음
-   - 시간: **필수**, 지금부터 1년 이내
+   - 시간: **필수**, 지금부터 7일 이내
    - 내 라인: 여러 개 고를 수 있고, `ALL`은 다섯 라인 전부(칼바람은 라인 없이 참가)
 4. **공유** — 카드 아래 `링크 복사` → 오픈채팅방에 붙여넣기. 채팅방에는 제목과 설명이 담긴 링크 미리보기가 떠요.
 5. **참가·수정** — 파티를 눌러 라인을 고르고 `참가하기`. 바꾸고 싶으면 라인을 다시 골라 `내 라인 저장`,
@@ -78,6 +78,8 @@
 > [!NOTE]
 > - **설정은 방장만** 바꿀 수 있어요. 방장은 파티를 만든 사람이고, 방장이 나가면 가장 먼저 들어온 사람이 이어받습니다.
 > - **예정 시간이 되면** 그 파티는 목록에서 자동으로 사라져요. 모두 나가도 파티가 없어집니다.
+> - **시간은 7일 이내로만** 정할 수 있고, 만든 뒤에도 비울 수 없어요. 그래서 모든 파티는 늦어도 7일 뒤에 사라집니다.
+> - **같은 인터넷(IP)에서는** 파티를 동시에 10개, 연결을 20개까지 열 수 있어요. 스크립트로 서비스를 막지 못하게 하는 한도예요.
 > - **내 자리는 이 브라우저 기준**이에요. 창을 닫거나 새로고침해도 유지되지만, 다른 브라우저·시크릿 모드에서는 다른 사람으로 취급돼요.
 > - 칼바람 파티를 라인이 있는 큐로 바꾸면, 라인을 고른 적 없는 참가자는 파티에서 빠집니다.
 
@@ -89,21 +91,22 @@
 - **라인 저장형 모집** — 클릭 한 번으로 저장/해제, 연결이 끊겨도 자리가 유지돼요.
 - **실시간 반영** — 같은 방(링크)에 있는 모두의 화면이 Socket.IO로 즉시 갱신됩니다.
 - **라인업 보드 UI** — 파티마다 다섯 칸 라인 슬롯으로 빈 라인이 한눈에 보여요. 모바일 우선, 라이트/다크 모드, 키보드·스크린리더 지원.
-- **안전장치** — 서버가 서명한 세션으로 신원 위조 방지, 소켓당 요청 제한, 허용된 출처만 연결
-  ([ARCHITECTURE.md](docs/ARCHITECTURE.md#업데이트--v05-보안-강화)).
+- **안전장치** — 서버가 서명한 세션으로 신원 위조 방지, 접속 IP 단위 요청·연결·파티 수 제한, 허용된 출처만 연결,
+  CSP·HSTS 보안 헤더 ([v0.5](docs/ARCHITECTURE.md#업데이트--v05-보안-강화) · [v0.7](docs/ARCHITECTURE.md#업데이트--v07-남용-방지)).
 
 ## 직접 실행하기
 
 ```bash
 npm install
 npm run dev        # http://localhost:3000
-npm test           # 전체 테스트 (단위 + 실시간 통합, 110개)
+npm test           # 전체 테스트 (단위 + 실시간 통합, 150개)
 npm run test:cov   # 커버리지 (임계 80%, CI에서 강제)
 npm run typecheck
 ```
 
 브라우저에서 `http://localhost:3000/?room=우리방` 을 열면 됩니다.
-운영 배포 때는 `.env.example`의 `SESSION_SECRET`(재배포 뒤에도 세션 유지)과 `ALLOWED_ORIGINS`(교차 출처 차단) 설정을 권장해요.
+운영 배포 때는 `.env.example`의 `SESSION_SECRET`(재배포 뒤에도 세션 유지), `ALLOWED_ORIGINS`(교차 출처 차단),
+`CLIENT_IP_HEADER`(프록시 뒤에서 실제 접속 IP를 담은 헤더, Render는 `cf-connecting-ip`) 설정을 권장해요.
 
 ## 동작 방식
 
@@ -115,7 +118,7 @@ sequenceDiagram
     A->>S: join { roomId }
     S-->>A: session:token (서버가 서명한 신원)
     A->>S: party:join { partyId, nickname, positions }
-    Note over S: 정원 · 라인 · 방장 권한 · 요청 제한 검사
+    Note over S: 정원 · 라인 · 방장 권한 · IP별 요청 제한 검사
     S-->>A: room:state
     S-->>B: room:state (같은 방 전원에게)
 ```
@@ -124,7 +127,7 @@ sequenceDiagram
 |------|------|
 | `join` 방 입장 | `session:token` 서명된 세션 토큰 (본인에게만) |
 | `party:create` 파티 만들기 | `room:state` 방 전체 상태 (보는 사람마다 `mine`·`isOwner` 표시) |
-| `party:join` 참가·라인 변경 | `party:error` 거절 사유 (`PARTY_FULL`, `NOT_OWNER` 등) |
+| `party:join` 참가·라인 변경 | `party:error` 거절 사유 (`PARTY_FULL`, `NOT_OWNER`, `PARTY_LIMIT` 등) |
 | `party:leave` 나가기 | |
 | `party:settings` 큐·티어·시간 변경 (방장만) | |
 
@@ -132,9 +135,9 @@ sequenceDiagram
 
 ```
 src/domain/   positions · tiers · queues · party · errors   (순수 함수, TDD 핵심)
-src/server/   rooms(저장) · socket(게이트웨이) · session · origin · rate-limit · http · index
+src/server/   rooms(저장) · socket(게이트웨이) · session · origin · client-ip · rate-limit · http · index
 public/       index.html · styles.css · app.js · fonts/      (번들러 없음)
-test/         party · rooms · socket(통합) · session · origin · rate-limit · http
+test/         party · rooms · socket(통합) · session · origin · client-ip · rate-limit · http
 docs/         DESIGN · ARCHITECTURE · GIT_FLOW · TDD · ROADMAP · DEPLOY · STACK · images/
 ```
 

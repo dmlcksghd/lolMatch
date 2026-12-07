@@ -20,6 +20,8 @@ export interface ResolvedIdentity {
   identityId: string;
   /** 매 연결마다 새로 서명해 슬라이딩 만료를 준다(클라이언트는 그대로 저장/재전송). */
   token: string;
+  /** 이번에 새로 만든 신원인지. 한 IP가 신원을 무한히 찍어내 자리를 채우는 것을 막는 데 쓴다. */
+  isNew: boolean;
 }
 
 /** SESSION_SECRET 미설정 시 부팅마다 쓰는 임시 시크릿. 재시작하면 이전 세션은 새 신원으로 대체된다. */
@@ -67,5 +69,5 @@ export function verifyToken(config: SessionConfig, token: unknown, now: number):
 export function resolveIdentity(config: SessionConfig, providedToken: unknown, now: number): ResolvedIdentity {
   const verified = verifyToken(config, providedToken, now);
   const identityId = verified ?? randomUUID();
-  return { identityId, token: mintToken(config, identityId, now) };
+  return { identityId, token: mintToken(config, identityId, now), isNew: verified === null };
 }

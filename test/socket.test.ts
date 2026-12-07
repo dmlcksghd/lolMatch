@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
-import { createAppServer, type AppServer } from "../src/server/http";
+import { createAppServer, type AppServer, type AppOptions } from "../src/server/http";
 
 const NOW = 1_700_000_000_000;
 const HOUR = 3_600_000;
+const LATER = NOW + 2 * HOUR;
 let clock = NOW;
 let app: AppServer;
 let url: string;
@@ -71,7 +72,7 @@ describe("socket party gateway", () => {
     await join(a);
     await join(b);
     const bSees = once<RoomDTO>(b, "room:state");
-    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
     const state = await bSees;
     expect(state.parties).toHaveLength(1);
     expect(state.parties[0]?.members[0]?.nickname).toBe("Alice");
@@ -86,7 +87,7 @@ describe("socket party gateway", () => {
     await join(a);
     await join(b);
     const created = once<RoomDTO>(a, "room:state");
-    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
     const pid = (await created).parties[0]!.id;
     const joined = once<RoomDTO>(a, "room:state");
     b.emit("party:join", { partyId: pid, nickname: "Bob", positions: ["MID"] });
@@ -99,7 +100,7 @@ describe("socket party gateway", () => {
     const a = connect();
     await join(a);
     const created = once<RoomDTO>(a, "room:state");
-    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "ARAM" });
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "ARAM", scheduledAt: LATER });
     const s = await created;
     expect(s.parties[0]?.settings.queue).toBe("ARAM");
     expect(s.parties[0]?.members[0]?.positions).toEqual([]);
@@ -109,7 +110,7 @@ describe("socket party gateway", () => {
     const a = connect();
     await join(a);
     const created = once<RoomDTO>(a, "room:state");
-    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
     const pid = (await created).parties[0]!.id;
     const left = once<RoomDTO>(a, "room:state");
     a.emit("party:leave", { partyId: pid });
@@ -120,7 +121,7 @@ describe("socket party gateway", () => {
     const a = connect();
     await join(a);
     const err = once<{ code: string }>(a, "party:error");
-    a.emit("party:create", { nickname: "", positions: ["MID"], queue: "SOLO" });
+    a.emit("party:create", { nickname: "", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
     expect((await err).code).toBe("INVALID_NICKNAME");
   });
 
@@ -164,6 +165,25 @@ describe("socket party gateway", () => {
     expect((await join(b)).parties).toHaveLength(0);
   });
 
+  it("rejects party:create without a time (the server enforces it, not just the form)", async () => {
+    const a = connect();
+    await join(a);
+    const err = once<{ code: string }>(a, "party:error");
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+    expect((await err).code).toBe("INVALID_TIME");
+  });
+
+  it("refuses to clear a party's time through party:settings", async () => {
+    const a = connect();
+    await join(a);
+    const created = once<RoomDTO>(a, "room:state");
+    a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
+    const pid = (await created).parties[0]!.id;
+    const err = once<{ code: string }>(a, "party:error");
+    a.emit("party:settings", { partyId: pid, scheduledAt: null });
+    expect((await err).code).toBe("INVALID_TIME");
+  });
+
   describe("identity & impersonation defenses", () => {
     it("never reveals another member's identity — each viewer only sees their own mine flag", async () => {
       const a = connect();
@@ -171,7 +191,7 @@ describe("socket party gateway", () => {
       await join(a);
       await join(b);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
 
       const aSeesBJoin = once<RoomDTO>(a, "room:state");
@@ -190,7 +210,7 @@ describe("socket party gateway", () => {
       await join(a);
       await join(b);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
 
       // B는 이 파티에 들어온 적도 없는 남남인데, Alice의 신원 값을 대충 추측해서 끼워 넣어
@@ -208,7 +228,7 @@ describe("socket party gateway", () => {
       await join(a);
       const { token } = await tokenPromise;
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
       a.close();
 
@@ -223,7 +243,7 @@ describe("socket party gateway", () => {
       const a = connect();
       await join(a);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       await created;
       a.close();
 
@@ -241,7 +261,7 @@ describe("socket party gateway", () => {
       await join(a);
       await join(b);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
 
       const bJoined = once<RoomDTO>(a, "room:state");
@@ -262,7 +282,7 @@ describe("socket party gateway", () => {
       const a = connect();
       await join(a);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       await created;
 
       const changed = once<RoomDTO>(a, "room:state");
@@ -279,7 +299,7 @@ describe("socket party gateway", () => {
       await join(a);
       await join(b);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: [], queue: "ARAM" });
+      a.emit("party:create", { nickname: "Alice", positions: [], queue: "ARAM", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
 
       const bJoined = once<RoomDTO>(a, "room:state");
@@ -301,7 +321,7 @@ describe("socket party gateway", () => {
       const a = connect();
       await join(a);
       const created = once<RoomDTO>(a, "room:state");
-      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO" });
+      a.emit("party:create", { nickname: "Alice", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       const pid = (await created).parties[0]!.id;
 
       const changed = once<RoomDTO>(a, "room:state");
@@ -327,11 +347,148 @@ describe("socket party gateway", () => {
       });
 
       const observerSees = once<RoomDTO>(observer, "room:state");
-      observer.emit("party:create", { nickname: "Ghost", positions: ["MID"], queue: "SOLO" });
+      observer.emit("party:create", { nickname: "Ghost", positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
       await observerSees;
 
       await sleep(50); // 혹시 잘못 새어 들어오는 알림이 있다면 도착할 시간을 잠깐 줌
       expect(leaked).toBe(false);
+    });
+  });
+
+  describe("abuse limits (per IP, not per socket)", () => {
+    const extra: AppServer[] = [];
+
+    afterEach(async () => {
+      for (const server of extra.splice(0)) {
+        server.io.close();
+        await new Promise<void>((r) => server.httpServer.close(() => r()));
+      }
+    });
+
+    async function startWith(options: AppOptions): Promise<{ base: string; server: AppServer }> {
+      const server = createAppServer({ now: () => clock, ...options });
+      extra.push(server);
+      await new Promise<void>((r) => server.httpServer.listen(0, r));
+      return { base: `http://localhost:${(server.httpServer.address() as AddressInfo).port}`, server };
+    }
+    function connectTo(base: string, opts: { auth?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
+      const s = ioClient(base, {
+        transports: ["websocket"],
+        forceNew: true,
+        auth: opts.auth,
+        extraHeaders: { Origin: base, ...opts.headers },
+      });
+      sockets.push(s);
+      return s;
+    }
+    function connected(s: ClientSocket): Promise<void> {
+      return new Promise((resolve, reject) => {
+        s.once("connect", () => resolve());
+        s.once("connect_error", (e: Error) => reject(e));
+      });
+    }
+    function rejected(s: ClientSocket): Promise<string> {
+      return new Promise((resolve, reject) => {
+        s.once("connect_error", (e: Error) => resolve(e.message));
+        s.once("connect", () => reject(new Error("unexpectedly connected")));
+      });
+    }
+    async function until(check: () => boolean): Promise<void> {
+      for (let i = 0; i < 100 && !check(); i++) await sleep(10);
+      expect(check()).toBe(true);
+    }
+    const party = (nickname: string) => ({ nickname, positions: ["MID"], queue: "SOLO", scheduledAt: LATER });
+
+    it("caps concurrent sockets per IP and frees the slot when one disconnects", async () => {
+      const { base, server } = await startWith({ limits: { connectionsPerIp: 2 } });
+      const s1 = connectTo(base);
+      const s2 = connectTo(base);
+      await Promise.all([connected(s1), connected(s2)]);
+      expect(await rejected(connectTo(base))).toBe("TOO_MANY_CONNECTIONS");
+
+      s1.close();
+      await until(() => server.io.sockets.sockets.size === 1);
+      await connected(connectTo(base));
+    });
+
+    it("shares one request budget across all of an IP's sockets — reconnecting doesn't reset it", async () => {
+      const { base } = await startWith({
+        rateLimit: { max: 100, windowMs: 10_000 },
+        limits: { ipRateLimit: { max: 2, windowMs: 10_000 } },
+      });
+      const s1 = connectTo(base);
+      await join(s1); // 1
+      s1.close();
+      const s2 = connectTo(base);
+      await connected(s2); // 접속 자체는 예산을 쓰지 않는다(재배포 뒤 일제히 재접속해도 막히지 않게)
+      await join(s2); // 2
+      const err = once<{ code: string }>(s2, "party:error");
+      s2.emit("join", { roomId: "room-1" }); // 3번째 — 소켓은 새것이지만 같은 IP라 초과
+      expect((await err).code).toBe("RATE_LIMITED");
+    });
+
+    it("limits how many brand-new identities one IP can mint, but lets a returning token back in", async () => {
+      const { base } = await startWith({ limits: { newIdentities: { max: 2, windowMs: 600_000 } } });
+      const s1 = connectTo(base);
+      const tokenP = once<{ token: string }>(s1, "session:token");
+      await connected(s1);
+      const { token } = await tokenP;
+      await connected(connectTo(base));
+      expect(await rejected(connectTo(base))).toBe("RATE_LIMITED");
+      await connected(connectTo(base, { auth: { token } }));
+    });
+
+    it("caps live parties per IP even when each socket has a fresh identity", async () => {
+      const { base } = await startWith({ registry: { maxPartiesPerCreator: 1 } });
+      const a = connectTo(base);
+      const b = connectTo(base);
+      await join(a);
+      await join(b);
+      const created = once<RoomDTO>(a, "room:state");
+      a.emit("party:create", party("Alice"));
+      await created;
+      const err = once<{ code: string }>(b, "party:error");
+      b.emit("party:create", party("Bob"));
+      expect((await err).code).toBe("PARTY_LIMIT");
+    });
+
+    it("counts by the trusted proxy header when configured, one key per real client", async () => {
+      const { base } = await startWith({ clientIpHeader: "cf-connecting-ip", limits: { connectionsPerIp: 1 } });
+      await connected(connectTo(base, { headers: { "cf-connecting-ip": "203.0.113.1" } }));
+      expect(await rejected(connectTo(base, { headers: { "cf-connecting-ip": "203.0.113.1" } }))).toBe(
+        "TOO_MANY_CONNECTIONS",
+      );
+      await connected(connectTo(base, { headers: { "cf-connecting-ip": "203.0.113.2" } }));
+    });
+
+    it("evicts a room nobody is watching when the room cap is reached", async () => {
+      const { base } = await startWith({ registry: { maxRooms: 1 } });
+      const a = connectTo(base);
+      await join(a, "room-a");
+      let state = once<RoomDTO>(a, "room:state");
+      a.emit("party:create", party("Alice"));
+      await state;
+
+      await join(a, "room-b"); // room-a를 보는 사람이 없어짐
+      state = once<RoomDTO>(a, "room:state");
+      a.emit("party:create", party("Alice"));
+      expect((await state).parties).toHaveLength(1);
+      expect((await join(connectTo(base), "room-a")).parties).toHaveLength(0);
+    });
+
+    it("answers SERVER_BUSY when the room cap is reached and every room is being watched", async () => {
+      const { base } = await startWith({ registry: { maxRooms: 1 } });
+      const watcher = connectTo(base);
+      await join(watcher, "room-a");
+      const state = once<RoomDTO>(watcher, "room:state");
+      watcher.emit("party:create", party("Alice"));
+      await state;
+
+      const b = connectTo(base);
+      await join(b, "room-b");
+      const err = once<{ code: string }>(b, "party:error");
+      b.emit("party:create", party("Bob"));
+      expect((await err).code).toBe("SERVER_BUSY");
     });
   });
 

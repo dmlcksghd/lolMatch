@@ -13,8 +13,9 @@ import {
 
 const NOW = 1_700_000_000_000;
 const FUTURE = NOW + 3_600_000;
+const DAY = 24 * 3_600_000;
 const OWNER = "owner-1";
-const base = (patch = {}) => createParty("p1", { queue: "SOLO", ...patch }, NOW, OWNER);
+const base = (patch = {}) => createParty("p1", { queue: "SOLO", scheduledAt: FUTURE, ...patch }, NOW, OWNER);
 const err = (code: string) => expect.objectContaining({ code });
 
 describe("createParty", () => {
@@ -30,8 +31,10 @@ describe("createParty", () => {
   });
 
   it("validates queue, tier and a future time", () => {
-    expect(() => createParty("p", { queue: "URF" }, NOW, OWNER)).toThrowError(err("INVALID_QUEUE"));
-    expect(() => createParty("p", { queue: "SOLO", tier: "WOOD" }, NOW, OWNER)).toThrowError(err("INVALID_TIER"));
+    expect(() => createParty("p", { queue: "URF", scheduledAt: FUTURE }, NOW, OWNER)).toThrowError(err("INVALID_QUEUE"));
+    expect(() => createParty("p", { queue: "SOLO", tier: "WOOD", scheduledAt: FUTURE }, NOW, OWNER)).toThrowError(
+      err("INVALID_TIER"),
+    );
     expect(() => createParty("p", { queue: "SOLO", scheduledAt: NOW - 1 }, NOW, OWNER)).toThrowError(err("INVALID_TIME"));
     expect(createParty("p", { queue: "SOLO", scheduledAt: FUTURE }, NOW, OWNER).settings.scheduledAt).toBe(FUTURE);
   });
@@ -39,6 +42,20 @@ describe("createParty", () => {
   it("rejects an absurdly far future time (e.g. a 6-digit year)", () => {
     const farFuture = NOW + 400 * 24 * 3600 * 1000;
     expect(() => createParty("p", { queue: "SOLO", scheduledAt: farFuture }, NOW, OWNER)).toThrowError(err("INVALID_TIME"));
+  });
+
+  it("requires a time — a party without one would never expire and hold its slot forever", () => {
+    expect(() => createParty("p", { queue: "SOLO" }, NOW, OWNER)).toThrowError(err("INVALID_TIME"));
+    expect(() => createParty("p", { queue: "SOLO", scheduledAt: null }, NOW, OWNER)).toThrowError(err("INVALID_TIME"));
+  });
+
+  it("accepts a time up to 7 days ahead and rejects anything later", () => {
+    expect(createParty("p", { queue: "SOLO", scheduledAt: NOW + 7 * DAY }, NOW, OWNER).settings.scheduledAt).toBe(
+      NOW + 7 * DAY,
+    );
+    expect(() => createParty("p", { queue: "SOLO", scheduledAt: NOW + 7 * DAY + 1 }, NOW, OWNER)).toThrowError(
+      err("INVALID_TIME"),
+    );
   });
 
   it("rejects a scheduledAt that isn't a finite number", () => {
@@ -143,6 +160,21 @@ describe("updateSettings", () => {
     // 방장도 라인을 골라본 적이 없으므로 다른 사람들과 함께 파티에서 빠지고, 결국 아무도 안 남는다.
     p = updateSettings(p, { queue: "SOLO" }, NOW);
     expect(memberCount(p)).toBe(0);
+  });
+});
+
+describe("updateSettings — time", () => {
+  it("refuses to clear the time (null), so an owner can't turn a party into a never-expiring one", () => {
+    expect(() => updateSettings(base(), { scheduledAt: null }, NOW)).toThrowError(err("INVALID_TIME"));
+  });
+
+  it("keeps the current time when the patch doesn't mention it", () => {
+    expect(updateSettings(base(), { queue: "FLEX" }, NOW).settings.scheduledAt).toBe(FUTURE);
+  });
+
+  it("applies the same 7-day ceiling when moving the time", () => {
+    expect(updateSettings(base(), { scheduledAt: NOW + 2 * DAY }, NOW).settings.scheduledAt).toBe(NOW + 2 * DAY);
+    expect(() => updateSettings(base(), { scheduledAt: NOW + 8 * DAY }, NOW)).toThrowError(err("INVALID_TIME"));
   });
 });
 

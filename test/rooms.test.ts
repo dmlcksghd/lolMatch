@@ -3,6 +3,7 @@ import { RoomRegistry } from "../src/server/rooms";
 
 const NOW = 1_700_000_000_000;
 const HOUR = 3_600_000;
+const LATER = NOW + 24 * HOUR;
 const code = (c: string) => expect.objectContaining({ code: c });
 
 describe("RoomRegistry (party list)", () => {
@@ -16,7 +17,7 @@ describe("RoomRegistry (party list)", () => {
       clientId: "c1",
       nickname: "A",
       positions: ["MID"],
-      settings: { queue: "SOLO" },
+      settings: { queue: "SOLO", scheduledAt: LATER },
       now: NOW,
       ...over,
     });
@@ -105,7 +106,7 @@ describe("RoomRegistry (party list)", () => {
     });
 
     it("removes the party once a queue transition drops every ghost member", () => {
-      const p = create("r", { settings: { queue: "ARAM" } });
+      const p = create("r", { settings: { queue: "ARAM", scheduledAt: LATER } });
       const updated = reg.updateSettings("r", p.id, "c1", { queue: "SOLO" }, NOW);
       expect(updated).toBeNull();
       expect(reg.roomDTO("r", NOW, "c1").parties).toHaveLength(0);
@@ -113,7 +114,7 @@ describe("RoomRegistry (party list)", () => {
     });
 
     it("removes only the emptied party, keeping the room's other parties intact", () => {
-      const p = create("r", { settings: { queue: "ARAM" } });
+      const p = create("r", { settings: { queue: "ARAM", scheduledAt: LATER } });
       create("r", { clientId: "other", positions: ["TOP"] });
       const updated = reg.updateSettings("r", p.id, "c1", { queue: "SOLO" }, NOW);
       expect(updated).toBeNull();
@@ -123,19 +124,91 @@ describe("RoomRegistry (party list)", () => {
   });
 
   describe("capacity limits", () => {
-    it("throws PARTY_FULL once a room already has the max number of parties", () => {
+    it("throws ROOM_FULL once a room already has the max number of parties", () => {
       for (let i = 0; i < 30; i++) create("r", { clientId: `owner-${i}` });
-      expect(() => create("r", { clientId: "one-too-many" })).toThrowError(code("PARTY_FULL"));
+      expect(() => create("r", { clientId: "one-too-many" })).toThrowError(code("ROOM_FULL"));
     });
 
-    it("throws PARTY_FULL once the number of distinct rooms hits the global cap", () => {
-      for (let i = 0; i < 500; i++) create(`room-${i}`);
-      expect(() => create("room-over-cap")).toThrowError(code("PARTY_FULL"));
+    it("throws SERVER_BUSY once the room cap is hit and every room still has someone watching", () => {
+      for (let i = 0; i < 500; i++) create(`room-${i}`, { clientId: `c-${i}` });
+      expect(() => create("room-over-cap", { clientId: "late" })).toThrowError(code("SERVER_BUSY"));
     });
 
-    it("allows omitting settings entirely on create (defaults apply)", () => {
-      const p = reg.createParty("r", { clientId: "c1", nickname: "A", positions: ["MID"], now: NOW });
-      expect(reg.roomDTO("r", NOW, "c1").parties[0]?.settings.queue).toBe("SOLO");
+    it("requires a time on create — settings without scheduledAt are rejected", () => {
+      expect(() => reg.createParty("r", { clientId: "c1", nickname: "A", positions: ["MID"], now: NOW })).toThrowError(
+        code("INVALID_TIME"),
+      );
+      expect(reg.size()).toBe(0);
+    });
+  });
+
+  describe("per-creator cap (one IP can't fill the server)", () => {
+    beforeEach(() => {
+      reg = new RoomRegistry({ maxPartiesPerCreator: 3 });
+    });
+
+    it("caps live parties per creator key across rooms, even with fresh identities", () => {
+      for (let i = 0; i < 3; i++) create(`room-${i}`, { clientId: `fresh-${i}`, creatorKey: "203.0.113.1" });
+      expect(() => create("room-x", { clientId: "fresh-x", creatorKey: "203.0.113.1" })).toThrowError(
+        code("PARTY_LIMIT"),
+      );
+      // 다른 IP는 영향을 받지 않는다
+      expect(() => create("room-x", { clientId: "other", creatorKey: "198.51.100.9" })).not.toThrow();
+    });
+
+    it("frees a slot when one of the creator's parties expires", () => {
+      create("a", { creatorKey: "ip", settings: { queue: "SOLO", scheduledAt: NOW + HOUR } });
+      create("b", { creatorKey: "ip" });
+      create("c", { creatorKey: "ip" });
+      expect(() => create("d", { creatorKey: "ip", now: NOW + HOUR })).not.toThrow();
+    });
+
+    it("frees a slot when one of the creator's parties empties out", () => {
+      const first = create("a", { creatorKey: "ip" });
+      create("b", { creatorKey: "ip" });
+      create("c", { creatorKey: "ip" });
+      reg.leave("a", first.id, "c1", NOW);
+      expect(() => create("d", { creatorKey: "ip" })).not.toThrow();
+    });
+
+    it("falls back to the clientId as the key when no creatorKey is given", () => {
+      for (let i = 0; i < 3; i++) create(`room-${i}`);
+      expect(() => create("room-x")).toThrowError(code("PARTY_LIMIT"));
+    });
+  });
+
+  describe("room cap — idle rooms make way instead of locking everyone out", () => {
+    it("evicts a room nobody is watching to make space for a new one", () => {
+      reg = new RoomRegistry({ maxRooms: 2, isRoomActive: (id) => id === "busy" });
+      create("busy", { clientId: "a" });
+      create("idle", { clientId: "b" });
+      create("new", { clientId: "c" });
+      expect(reg.roomDTO("idle", NOW, "b").parties).toHaveLength(0);
+      expect(reg.roomDTO("busy", NOW, "a").parties).toHaveLength(1);
+      expect(reg.roomDTO("new", NOW, "c").parties).toHaveLength(1);
+    });
+
+    it("evicts the idle room that has been quiet the longest", () => {
+      reg = new RoomRegistry({ maxRooms: 2, isRoomActive: () => false });
+      const a = create("quiet-a", { clientId: "a" });
+      create("quiet-b", { clientId: "b" });
+      reg.join("quiet-a", a.id, { clientId: "a2", nickname: "B", positions: ["TOP"], now: NOW }, NOW); // a가 더 최근
+      create("new", { clientId: "c" });
+      expect(reg.roomDTO("quiet-a", NOW, "a").parties).toHaveLength(1);
+      expect(reg.roomDTO("quiet-b", NOW, "b").parties).toHaveLength(0);
+    });
+
+    it("sweeps expired parties from other rooms before deciding the server is full", () => {
+      reg = new RoomRegistry({ maxRooms: 1 });
+      create("old", { settings: { queue: "SOLO", scheduledAt: NOW + HOUR } });
+      expect(() => create("new", { clientId: "c2", now: NOW + HOUR })).not.toThrow();
+    });
+
+    it("never evicts anything when the new party itself is invalid", () => {
+      reg = new RoomRegistry({ maxRooms: 1, isRoomActive: () => false });
+      create("keep");
+      expect(() => create("other", { clientId: "c2", nickname: "" })).toThrowError(code("INVALID_NICKNAME"));
+      expect(reg.roomDTO("keep", NOW, "c1").parties).toHaveLength(1);
     });
   });
 

@@ -55,6 +55,28 @@ describe("RateLimiter", () => {
     expect(limiter.size()).toBe(1);
   });
 
+  it("forgets expired windows on its own, so per-IP keys can't grow memory forever", () => {
+    let now = 0;
+    const limiter = new RateLimiter({ max: 1, windowMs: 1000 }, () => now);
+    for (let i = 0; i < 2000; i++) limiter.consume(`ip-${i}`);
+    expect(limiter.size()).toBe(2000);
+    now = 1000; // 모든 윈도가 끝남
+    limiter.consume("fresh");
+    expect(limiter.size()).toBe(1);
+  });
+
+  it("keeps windows that are still running when it sweeps", () => {
+    let now = 0;
+    const limiter = new RateLimiter({ max: 1, windowMs: 1000 }, () => now);
+    for (let i = 0; i < 1500; i++) limiter.consume(`old-${i}`);
+    now = 600;
+    for (let i = 0; i < 1500; i++) limiter.consume(`new-${i}`);
+    now = 1000; // old-* 만 끝남
+    limiter.consume("fresh");
+    expect(limiter.size()).toBe(1501);
+    expect(limiter.consume("new-0")).toBe(false); // 아직 같은 윈도
+  });
+
   it("defaults now() to Date.now when not injected", () => {
     const limiter = new RateLimiter({ max: 1, windowMs: 1000 });
     expect(limiter.consume("s1")).toBe(true);

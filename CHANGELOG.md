@@ -1,5 +1,29 @@
 # 변경 이력
 
+## v0.7 — 남용 방지(서비스 전체 막기 차단) + 보안 헤더
+### 보안
+- **서비스 전체 막기 차단**: 스크립트 한 대로 시간 없는 파티를 쏟아내 방 500개 한도를 몇 초 만에 채우면
+  아무도 파티를 못 만들던 문제. 시간을 서버에서 필수로 검사하고, 방 수 한도에 닿으면 접속자 없는 방 중
+  가장 오래 조용한 방을 비워 자리를 만든다(모든 방에 접속자가 있을 때만 `SERVER_BUSY`).
+- **시간 필수·7일 상한**: `party:create`에 시간이 없거나 `party:settings`로 시간을 비우면 `INVALID_TIME`.
+  상한을 약 1년에서 **7일**로 줄였다 — 모든 파티는 늦어도 7일 뒤 사라진다.
+- **IP 단위 제한**: 동시 연결 20개(`TOO_MANY_CONNECTIONS`), IP 공용 요청 예산 120회/10초,
+  새 신원 발급 20회/10분, 살아 있는 파티 10개(`PARTY_LIMIT`). 다시 접속해도 초기화되지 않는다.
+  실제 IP는 Render 앞단 Cloudflare의 `CF-Connecting-IP`(`CLIENT_IP_HEADER`)로 읽고, IPv6는 /64로 묶는다.
+- **보안 헤더**: CSP(`unsafe-inline` 없음), HSTS(HTTPS일 때만), Permissions-Policy.
+### 변경
+- 오류 코드 분리: 방당 30개 한도 `ROOM_FULL`, 서버 한도 `SERVER_BUSY`(예전엔 `PARTY_FULL`로 "최대 5명"이 잘못 표시).
+- 시간 입력칸 범위를 지금~7일로, 안내 문구도 7일 기준으로 바꿨다. 접속 거절 사유별 안내 문구를 넣고,
+  거절되면 15~30초 뒤 자동으로 다시 접속을 시도한다.
+- 방 입장 없이 열어 두기만 한 연결은 10초 만에 끊는다(`connectTimeout`, 기본 45초).
+- 레이트 리미터가 끝난 키를 윈도마다 정리(IP 키가 메모리에 쌓이지 않게).
+### 내부
+- 새 모듈 `server/client-ip.ts`, 환경변수 `CLIENT_IP_HEADER`·`MAX_CONNECTIONS_PER_IP`·`MAX_PARTIES_PER_IP`,
+  `render.yaml`에 `CLIENT_IP_HEADER=cf-connecting-ip`.
+- 테스트 110 → **150개**(필수 시간·7일·IP 키·IP별 한도·빈 방 비우기·CSP/HSTS), 전체 커버리지 라인 98.8%.
+### 문서
+- README 규칙·안전장치·실행 안내, ARCHITECTURE "v0.7 남용 방지", DESIGN·DEPLOY·ROADMAP·TDD·STACK 갱신.
+
 ## v0.6.1 — 의존성 보안 업데이트 + 시간 입력 잘림 수정
 ### 보안
 - `npm audit --omit=dev` 경고 7건(critical 1·high 5·moderate 1)을 0건으로: express 4.22.3,

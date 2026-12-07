@@ -3,33 +3,40 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>LOLMatch · 롤 파티 모집</title>
+    <title>롤 매칭방</title>
+    <meta name="theme-color" content="#2347ff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b1238" media="(prefers-color-scheme: dark)" />
     <link
       rel="icon"
-      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎮</text></svg>"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232347ff'/><g fill='%23fff'><rect x='4.5' y='9' width='3' height='14' rx='1.5'/><rect x='9.5' y='9' width='3' height='14' rx='1.5'/><rect x='14.5' y='9' width='3' height='14' rx='1.5'/><rect x='19.5' y='9' width='3' height='14' rx='1.5'/></g><rect x='24.5' y='9' width='3' height='14' rx='1.5' fill='%23c6f135'/></svg>"
     />
-    <meta property="og:title" content="롤 파티 모집" />
-    <meta property="og:description" content="파티를 만들고 자리를 저장해 카카오톡 오픈채팅방에 공유하세요." />
+    <meta property="og:title" content="롤 매칭방" />
+    <meta property="og:description" content="파티를 만들고 라인을 저장해 카카오톡 오픈채팅방에 공유하세요." />
     <meta property="og:type" content="website" />
+    <link rel="preload" href="/fonts/black-han-sans-subset.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <main class="stage">
+      <header class="top">
+        <div class="top__row">
+          <h1 id="title">롤 매칭방</h1>
+          <span class="conn" id="conn" role="status" title="연결 상태">연결 중…</span>
+        </div>
+        <p class="top__sub">파티를 만들고 라인을 저장해서 오픈채팅방에 공유하세요.</p>
+      </header>
+
       <article class="card">
-        <header class="card__head">
-          <div class="eyebrow">Ranked · 파티 모집</div>
-          <h1 id="title">롤챠쿠챠<span class="spark">!</span></h1>
-          <div class="me">
-            <label for="nick">내 닉네임</label>
-            <input id="nick" type="text" maxlength="16" autocomplete="off" inputmode="text"
-              placeholder="카카오톡 닉네임을 입력" />
-          </div>
-        </header>
+        <div class="me">
+          <label for="nick">내 닉네임</label>
+          <input id="nick" type="text" maxlength="16" autocomplete="off" inputmode="text"
+            placeholder="카카오톡 닉네임을 입력" />
+        </div>
 
         <!-- 목록 뷰 -->
-        <section id="view-list" class="view">
+        <section id="view-list" class="view" aria-labelledby="list-title">
           <div class="list-head">
-            <span class="list-title">파티 목록 <b id="party-count">0</b></span>
+            <h2 class="list-title" id="list-title">파티 목록 <span class="badge" id="party-count">0</span></h2>
             <button class="btn btn--primary" id="new-party" type="button">+ 새 파티</button>
           </div>
 
@@ -38,9 +45,9 @@
               <label class="field"><span>큐</span><select id="c-queue"></select></label>
               <label class="field"><span>티어</span><select id="c-tier"></select></label>
             </div>
-            <label class="field"><span>시간 <em class="req">*필수</em></span><div class="time-row"><input type="datetime-local" id="c-time" required /><button type="button" class="btn btn--ghost time-close" data-close="c-time">닫기</button></div></label>
+            <label class="field"><span>시간 <em class="req">필수</em></span><div class="time-row"><input type="datetime-local" id="c-time" required /><button type="button" class="btn btn--ghost time-close" data-close="c-time">닫기</button></div></label>
             <div class="field" id="c-pos-field">
-              <span>내 라인 · 여러 개 선택 가능</span>
+              <span>내 라인 (여러 개 선택 가능)</span>
               <div class="lane-pick" id="c-lanes"></div>
             </div>
             <div class="create__foot">
@@ -50,11 +57,16 @@
           </form>
 
           <ul id="party-list" class="parties" aria-label="파티 목록"></ul>
-          <p id="empty" class="empty" hidden>아직 파티가 없어요. <b>+ 새 파티</b>로 모집을 시작하세요.</p>
+          <div id="empty" class="empty" hidden>
+            <span class="slots slots--ghost" aria-hidden="true">
+              <span class="slot">탑</span><span class="slot">정글</span><span class="slot">미드</span><span class="slot">원딜</span><span class="slot">서폿</span>
+            </span>
+            <p>아직 파티가 없어요. <b>+ 새 파티</b>로 모집을 시작하세요.</p>
+          </div>
         </section>
 
         <!-- 상세 뷰 -->
-        <section id="view-detail" class="view" hidden>
+        <section id="view-detail" class="view" hidden aria-label="파티 상세">
           <div class="detail-head">
             <button class="btn btn--ghost" id="back" type="button">← 목록</button>
             <span class="detail-meta" id="detail-meta"></span>
@@ -67,27 +79,32 @@
           <p class="settings-hint" id="settings-hint" hidden>방장만 설정을 바꿀 수 있어요</p>
           <p class="deadline" id="deadline" hidden></p>
           <div class="join-panel" id="join-panel">
-            <div class="join-panel__label" id="join-label">갈 라인 선택 · 여러 개 가능</div>
+            <div class="join-panel__label" id="join-label">갈 라인 선택 (여러 개 가능)</div>
             <div class="lane-pick" id="d-lanes"></div>
             <button class="btn btn--primary join-go" id="join-go" type="button">참가하기</button>
           </div>
-          <div class="roster-title">신청 현황</div>
+          <div class="roster-head">
+            <h2 class="roster-title">신청 현황</h2>
+            <div class="count" aria-live="polite"><strong id="detail-filled">0</strong><span>/5</span></div>
+          </div>
           <div id="detail-roster" class="roster"></div>
           <div class="detail-foot">
-            <div class="count" aria-live="polite"><strong id="detail-filled">0</strong> / 5</div>
             <button class="btn btn--danger" id="leave" type="button" hidden>파티 나가기</button>
           </div>
         </section>
 
         <footer class="card__foot">
-          <span class="conn" id="conn" title="연결 상태">연결 중…</span>
+          <div class="room">
+            <span class="room__label">방 코드</span>
+            <b class="room__code" id="roomcode">—</b>
+          </div>
           <button class="btn" id="newroom" type="button">새 방</button>
           <button class="btn btn--primary" id="copy" type="button">링크 복사</button>
         </footer>
       </article>
 
       <p class="note">
-        방 코드 <b id="roomcode">—</b> · 파티를 눌러 자리를 <b>저장</b>하면 창을 닫아도 유지됩니다.
+        파티에 자리를 <b>저장</b>하면 창을 닫아도 유지돼요.
         <b>링크 복사</b>로 카카오톡 오픈채팅방에 붙여넣으세요.
       </p>
       <p class="credit">만든사람: hong, SED</p>

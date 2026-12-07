@@ -1,4 +1,4 @@
-/* LOLMatch client — 파티 목록/상세, 라인 다중 선택 참가, 실시간 저장, 반응형. */
+/* 롤 매칭방 client — 파티 목록/상세, 라인 다중 선택 참가, 실시간 저장, 반응형. */
 (() => {
   "use strict";
 
@@ -292,6 +292,28 @@
       .join(" · ");
   }
 
+  const membersIn = (p, lane) => p.members.filter((m) => m.positions.includes(lane));
+  const slotClass = (members) => (members.some((m) => m.mine) ? "is-mine" : members.length ? "is-on" : "");
+
+  // 파티 카드의 다섯 칸 슬롯: 라인 큐는 라인별 충원 여부, 칼바람은 인원수만큼 칸을 채운다.
+  function slotStrip(p) {
+    if (!usesPositions(p.settings.queue)) {
+      const cells = Array.from({ length: MAX }, (_, i) => {
+        const m = p.members[i];
+        return `<span class="slot ${m ? slotClass([m]) : ""}"></span>`;
+      });
+      return `<span class="slots" aria-hidden="true">${cells.join("")}</span>`;
+    }
+    const open = [];
+    const cells = LANES.map((l) => {
+      const here = membersIn(p, l.key);
+      if (!here.length) open.push(l.label);
+      return `<span class="slot ${slotClass(here)}">${l.label}</span>`;
+    });
+    const srText = open.length ? `빈 라인 ${open.join(", ")}` : "모든 라인 충원";
+    return `<span class="slots" aria-hidden="true">${cells.join("")}</span><span class="sr-only">${srText}</span>`;
+  }
+
   function renderList(parties) {
     $("party-count").textContent = String(parties.length);
     emptyMsg.hidden = parties.length > 0;
@@ -301,14 +323,17 @@
         const full = p.count >= MAX;
         return `
         <li class="party">
-          <button class="party__open" data-open="${p.id}" type="button">
-            <div class="party__row">
-              <span class="q q--${p.settings.queue}">${queueLabel(p.settings.queue)}</span>
-              <span class="tier">${tierLabel(p.settings.tier)}</span>
+          <button class="party__open" data-open="${esc(p.id)}" type="button">
+            <span class="party__top">
+              <span class="q q--${esc(p.settings.queue)}">${esc(queueLabel(p.settings.queue))}</span>
+              <span class="tier">${esc(tierLabel(p.settings.tier))}</span>
+              <span class="party__when">${when}</span>
+            </span>
+            <span class="party__strip">
+              ${slotStrip(p)}
               <span class="party__count ${full ? "is-full" : ""}"><b>${p.count}</b>/${MAX}</span>
-            </div>
-            <div class="party__when">🕑 ${when}</div>
-            <div class="party__who">${memberPreview(p)}</div>
+            </span>
+            <span class="party__who">${memberPreview(p)}</span>
           </button>
         </li>`;
       })
@@ -320,7 +345,9 @@
     const positional = usesPositions(p.settings.queue);
     const me = myMember(p);
 
-    $("detail-meta").innerHTML = `<b>${queueLabel(p.settings.queue)}</b> · ${tierLabel(p.settings.tier)}`;
+    $("detail-meta").innerHTML =
+      `<span class="q q--${esc(p.settings.queue)}">${esc(queueLabel(p.settings.queue))}</span>` +
+      `<span class="tier">${esc(tierLabel(p.settings.tier))}</span>`;
     setIfIdle(dQueue, p.settings.queue);
     setIfIdle(dTier, p.settings.tier);
     setTimeBounds(dTime);
@@ -335,7 +362,7 @@
 
     if (p.settings.scheduledAt) {
       deadlineEl.hidden = false;
-      deadlineEl.textContent = `⏳ ${fmtWhen(p.settings.scheduledAt)} 까지 모집`;
+      deadlineEl.textContent = `${fmtWhen(p.settings.scheduledAt)}까지 모집`;
     } else {
       deadlineEl.hidden = true;
     }
@@ -366,13 +393,14 @@
 
   function laneRoster(p) {
     return LANES.map((l) => {
-      const here = p.members.filter((m) => m.positions.includes(l.key));
+      const here = membersIn(p, l.key);
+      const state = { "is-mine": "is-mine", "is-on": "is-filled" }[slotClass(here)] || "";
       const seats = here.length
         ? here.map((m) => chip(m, l.key)).join("")
         : '<span class="chip chip--ghost">비어 있음</span>';
       return `
-      <div class="lane">
-        <div class="lane__id"><span>${l.label}</span></div>
+      <div class="lane ${state}">
+        <div class="lane__id">${l.label}</div>
         <div class="lane__seats">${seats}</div>
       </div>`;
     }).join("");

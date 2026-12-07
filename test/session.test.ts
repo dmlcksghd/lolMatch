@@ -75,6 +75,13 @@ describe("resolveIdentity", () => {
     expect(second.token).not.toBe(first.token);
   });
 
+  it("says whether the identity was newly minted (used to rate-limit fresh identities per IP)", () => {
+    const first = resolveIdentity(config, undefined, NOW);
+    expect(first.isNew).toBe(true);
+    expect(resolveIdentity(config, first.token, NOW + 1000).isNew).toBe(false);
+    expect(resolveIdentity(config, "garbage-token", NOW).isNew).toBe(true);
+  });
+
   it("falls back to a new identity when the presented token is invalid, without throwing", () => {
     const resolved = resolveIdentity(config, "garbage-token", NOW);
     expect(typeof resolved.identityId).toBe("string");

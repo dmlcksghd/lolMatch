@@ -5,6 +5,9 @@ export type DomainErrorCode =
   | "INVALID_QUEUE"
   | "INVALID_TIME"
   | "PARTY_FULL"
+  | "ROOM_FULL"
+  | "PARTY_LIMIT"
+  | "SERVER_BUSY"
   | "PARTY_NOT_FOUND"
   | "NOT_OWNER";
 

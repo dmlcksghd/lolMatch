@@ -213,9 +213,16 @@ select:disabled, input:disabled { opacity: 0.55; cursor: not-allowed; }
 .field > span { font-size: 0.8125rem; font-weight: 700; color: var(--ink-soft); }
 .field--wide { grid-column: 1 / -1; }
 .req { margin-left: 4px; font-style: normal; color: var(--red); }
-.time-row { display: flex; gap: 6px; }
-.time-row input { flex: 1 1 auto; }
-.time-close { flex: none; padding: 0 12px; font-size: 0.875rem; }
+/* 입력칸이 14rem보다 좁아지면 '닫기'가 다음 줄(오른쪽)로 내려가 날짜 글자가 잘리지 않는다 */
+.time-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.time-row input { flex: 1 1 14rem; }
+.time-close { flex: none; margin-left: auto; padding: 0 12px; font-size: 0.875rem; }
+input[type="datetime-local"] { padding: 0 8px 0 10px; font-weight: 500; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+input[type="datetime-local"]::-webkit-calendar-picker-indicator { margin-left: 2px; cursor: pointer; }
+/* 마우스 기기는 바깥을 누르면 달력이 닫혀 '닫기'가 필요 없다 */
+@media (hover: hover) and (pointer: fine) { .time-close { display: none; } }
+/* 터치 기기는 입력칸을 누르면 달력이 열리므로 아이콘 자리를 글자에 내준다 */
+@media (pointer: coarse) { input[type="datetime-local"]::-webkit-calendar-picker-indicator { display: none; } }
 
 /* 라인 선택 토글 */
 .lane-pick { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
